@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Elite Broadcaster - Match Manager</title>
+    <style>
+        :root { --accent: #fdb913; --blue: #001e3c; --red: #d63031; --glass: rgba(255, 255, 255, 0.15); --drs: #00cec9; }
+        body { background: #000; margin: 0; font-family: 'Segoe UI', sans-serif; overflow: hidden; color: white; touch-action: manipulation; }
+
+        #video-preview { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; object-fit: cover; z-index: -1; background: #111; }
+
+        /* --- TV ANIMATIONS --- */
+        @keyframes zoomInBounce { 0% { transform: scale(0); opacity: 0; } 70% { transform: scale(1.3); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+        @keyframes screenShake { 0%, 100% { transform: translate(0,0); } 10%, 30%, 50%, 70%, 90% { transform: translate(-8px, 0); } 20%, 40%, 60%, 80% { transform: translate(8px, 0); } }
+        
+        #event-overlay { position: fixed; top: 30%; left: 0; width: 100%; text-align: center; font-size: 70px; font-weight: 900; z-index: 100; pointer-events: none; opacity: 0; text-shadow: 0 0 30px rgba(0,0,0,1); }
+        .show-anim { animation: zoomInBounce 0.5s forwards; opacity: 1 !important; }
+        .shake { animation: screenShake 0.4s both; }
+
+        /* SCOREBAR */
+        .broadcast-wrap { position: absolute; bottom: 145px; width: 100%; display: flex; flex-direction: column; align-items: center; z-index: 10; gap: 6px; }
+        .main-bar {
+            display: flex; align-items: center; background: linear-gradient(180deg, #001e3c 0%, #002b55 100%);
+            height: 55px; width: 95%; border-bottom: 5px solid var(--accent); border-radius: 4px;
+        }
+        .team-tag { background: var(--accent); color: #000; padding: 0 15px; height: 100%; line-height: 55px; font-weight: 900; font-size: 18px; }
+        .score-box { padding: 0 15px; font-size: 24px; font-weight: bold; border-right: 1px solid rgba(255,255,255,0.2); min-width: 110px; }
+        
+        /* OVER HISTORY */
+        .ball-dot { width: 22px; height: 22px; border-radius: 50%; background: #444; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: bold; }
+        .dot-w { background: var(--accent) !important; color: black !important; border: 1px solid white; }
+        .dot-ex { background: var(--red) !important; }
+
+        /* CONTROLLER */
+        .controller {
+            position: absolute; bottom: 0; width: 100%; height: 135px;
+            background: rgba(0,0,0,0.95); display: grid; grid-template-columns: repeat(5, 1fr);
+            gap: 5px; padding: 8px; box-sizing: border-box;
+        }
+        .btn-ctrl { background: var(--glass); border: 1px solid rgba(255,255,255,0.1); color: white; border-radius: 6px; font-weight: bold; font-size: 13px; }
+        .btn-ctrl:active { transform: scale(0.9); background: var(--accent); color: black; }
+
+        /* TOP NAVIGATION */
+        .top-nav { position: absolute; top: 10px; width: 100%; display: flex; justify-content: center; gap: 10px; z-index: 50; }
+        .nav-btn { background: rgba(0,0,0,0.8); border: 1px solid #444; color: white; padding: 8px 12px; border-radius: 5px; font-size: 10px; font-weight: bold; }
+
+        /* DRS */
+        #drs-screen { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.98); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 200; border: 10px solid var(--drs); }
+    </style>
+</head>
+<body id="main-body">
+
+    <video id="video-preview" autoplay playsinline muted></video>
+    <div id="event-overlay">SIX!</div>
+    
+    <div id="drs-screen">
+        <h1 id="drs-status" style="color:var(--drs); letter-spacing: 3px;">REVIEW SYSTEM</h1>
+        <div id="drs-anim-box" style="width:3px; height:150px; background:white; position:relative; margin: 30px; display:none;">
+            <div id="drs-ball" style="width:18px; height:18px; background:red; border-radius:50%; position:absolute; left:-8px; bottom:0; transition: 1.5s;"></div>
+        </div>
+        <div id="drs-btns" style="display:none; gap:20px;">
+            <button onclick="finishDRS('OUT')" style="background:var(--red); padding:12px 35px; color:white; border:none; border-radius:5px; font-weight:bold;">OUT</button>
+            <button onclick="finishDRS('NOT OUT')" style="background:#2ecc71; padding:12px 35px; color:white; border:none; border-radius:5px; font-weight:bold;">NOT OUT</button>
+        </div>
+    </div>
+
+    <div class="top-nav">
+        <button class="nav-btn" onclick="initCamera()">📷 CAM</button>
+        <button class="nav-btn" onclick="setOvers()">⏳ <span id="max-ov-ui">5</span> OVERS</button>
+        <button class="nav-btn" onclick="showBowlerHistory()">📊 BOWLERS</button>
+        <button class="nav-btn" onclick="setupMatch()">⚙️ SETUP</button>
+    </div>
+
+    <div class="broadcast-wrap">
+        <div id="history-box" style="display:flex; gap:5px;"></div>
+        <div class="main-bar">
+            <div class="team-tag" id="ui-team">T1</div>
+            <div class="score-box">
+                <span id="ui-runs">0</span>-<span id="ui-wkt">0</span>
+                <small style="font-size:12px;">(<span id="ui-ov">0.0</span>/<span id="ui-max-ov">5</span>)</small>
+            </div>
+            <div class="batsmen" style="flex-grow:1; display:flex; gap:12px; font-size:13px; padding-left:15px;">
+                <div id="p1-ui"><span id="ui-p1n">P1</span> <b id="ui-p1s">0(0)</b></div>
+                <div id="p2-ui"><span id="ui-p2n">P2</span> <b id="ui-p2s">0(0)</b></div>
+            </div>
+            <div class="bowler-ui" style="padding:0 15px; text-align:right;">
+                <b id="ui-bn" style="color:var(--accent); font-size:11px;">BOWLER</b>
+                <div id="ui-bs" style="font-size:12px; font-weight:bold;">0-0 (0.0)</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="controller">
+        <button class="btn-ctrl" onclick="addBall(0)">0</button>
+        <button class="btn-ctrl" onclick="addBall(1)">1</button>
+        <button class="btn-ctrl" onclick="addBall(2)">2</button>
+        <button class="btn-ctrl" onclick="addBall(3)">3</button>
+        <button class="btn-ctrl" style="background:var(--drs); color:black;" onclick="startDRS()">DRS</button>
+        <button class="btn-ctrl" style="color:var(--accent)" onclick="addBall(4)">4</button>
+        <button class="btn-ctrl" style="color:var(--accent)" onclick="addBall(6)">6</button>
+        <button class="btn-ctrl" onclick="addExtra('Wd')">WD</button>
+        <button class="btn-ctrl" onclick="addExtra('Nb')">NB</button>
+        <button class="btn-ctrl" style="background:var(--red)" onclick="addWicket()">OUT</button>
+        <button class="btn-ctrl" style="grid-column: span 2;" onclick="changeBowler()">🔄 NEW BOWLER</button>
+        <button class="btn-ctrl" style="grid-column: span 2;" onclick="rotate()">🔄 STRIKE</button>
+        <button class="btn-ctrl" onclick="toggleCamera()">🔄 CAM</button>
+    </div>
+
+<script>
+    let m = { r: 0, w: 0, b: 0, t1: "TEAM 1", maxOvers: 5 };
+    let p1 = { n: "P1", r: 0, b: 0 }, p2 = { n: "P2", r: 0, b: 0 };
+    let striker = 1; let overHistory = []; let bowlers = {}; let currentBowlerName = "Bowler";
+    let useFrontCam = false; let currentStream = null;
+
+    async function initCamera() {
+        if (currentStream) currentStream.getTracks().forEach(track => track.stop());
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: useFrontCam ? "user" : "environment" } });
+            currentStream = stream; document.getElementById('video-preview').srcObject = stream;
+        } catch(e) { triggerAnim("NO CAMERA", "white"); }
+    }
+    function toggleCamera() { useFrontCam = !useFrontCam; initCamera(); }
+
+    function setOvers() {
+        let val = prompt("Match Overs?", m.maxOvers);
+        if(val) { m.maxOvers = parseInt(val); updateUI(); }
+    }
+
+    function showBowlerHistory() {
+        let list = "BOWLER STATS:\n";
+        for(let name in bowlers) {
+            let b = bowlers[name];
+            list += `${name}: ${b.w}-${b.r} (${Math.floor(b.b/6)}.${b.b%6})\n`;
+        }
+        alert(list || "No bowler data yet.");
+    }
+
+    function changeBowler() {
+        let n = prompt("Bowler Name:");
+        if(n) { 
+            currentBowlerName = n; 
+            if(!bowlers[n]) bowlers[n] = {r:0, w:0, b:0}; 
+            overHistory = []; 
+            updateUI(); 
+        }
+    }
+
+    function addBall(r) {
+        if(r === 4) triggerAnim("FOUR!", "var(--accent)");
+        if(r === 6) triggerAnim("SIX!", "#fff");
+        m.r += r; m.b++; 
+        if(!bowlers[currentBowlerName]) bowlers[currentBowlerName] = {r:0,w:0,b:0};
+        bowlers[currentBowlerName].r += r; bowlers[currentBowlerName].b++;
+        overHistory.push(r);
+        if(striker === 1) { p1.r += r; p1.b++; } else { p2.r += r; p2.b++; }
+        if(r === 1 || r === 3) rotate();
+        checkOver(); updateUI();
+    }
+
+    function addExtra(type) {
+        m.r += 1; if(bowlers[currentBowlerName]) bowlers[currentBowlerName].r += 1;
+        overHistory.push(type); updateUI();
+    }
+
+    function addWicket() {
+        if(document.getElementById('drs-screen').style.display !== 'flex') triggerAnim("OUT!", "var(--red)");
+        m.w++; m.b++; 
+        if(bowlers[currentBowlerName]) { bowlers[currentBowlerName].w++; bowlers[currentBowlerName].b++; }
+        overHistory.push('W');
+        let newName = prompt("New Batsman Name:");
+        if(striker === 1) p1 = { n: newName || "New Bat", r: 0, b: 0 };
+        else p2 = { n: newName || "New Bat", r: 0, b: 0 };
+        checkOver(); updateUI();
+    }
+
+    function triggerAnim(txt, clr) {
+        const el = document.getElementById('event-overlay');
+        const body = document.getElementById('main-body');
+        el.innerText = txt; el.style.color = clr;
+        el.classList.remove('show-anim'); void el.offsetWidth; el.classList.add('show-anim');
+        if(txt === "SIX!" || txt === "OUT!") { body.classList.remove('shake'); void body.offsetWidth; body.classList.add('shake'); }
+        setTimeout(() => { el.classList.remove('show-anim'); body.classList.remove('shake'); }, 1500);
+    }
+
+    function startDRS() {
+        document.getElementById('drs-screen').style.display = 'flex';
+        document.getElementById('drs-btns').style.display = 'flex';
+        document.getElementById('drs-status').innerText = "REVIEW: WAITING...";
+        document.getElementById('drs-anim-box').style.display = 'none';
+    }
+
+    function finishDRS(decision) {
+        const status = document.getElementById('drs-status');
+        const ball = document.getElementById('drs-ball');
+        document.getElementById('drs-btns').style.display = 'none';
+        document.getElementById('drs-anim-box').style.display = 'block';
+        status.innerText = "TRACKING...";
+        ball.style.bottom = '0';
+        setTimeout(() => { ball.style.bottom = '120px'; }, 100);
+        setTimeout(() => { 
+            status.innerText = decision; 
+            status.style.color = (decision === 'OUT') ? 'var(--red)' : '#2ecc71';
+            if(decision === 'OUT') triggerAnim("OUT!", "var(--red)");
+        }, 1600);
+        setTimeout(() => { document.getElementById('drs-screen').style.display = 'none'; if(decision === 'OUT') addWicket(); }, 3500);
+    }
+
+    function checkOver() {
+        if(m.b % 6 === 0 && m.b !== 0) { setTimeout(() => { alert("OVER ENDED"); rotate(); changeBowler(); }, 500); }
+    }
+
+    function rotate() {
+        striker = (striker === 1) ? 2 : 1;
+        document.getElementById('p1-ui').style.color = (striker === 1) ? "var(--accent)" : "white";
+        document.getElementById('p2-ui').style.color = (striker === 2) ? "var(--accent)" : "white";
+    }
+
+    function setupMatch() {
+        m.t1 = prompt("Team Name?", m.t1);
+        p1.n = prompt("Striker?", p1.n);
+        p2.n = prompt("Non-Striker?", p2.n);
+        changeBowler();
+    }
+
+    function updateUI() {
+        document.getElementById('ui-team').innerText = m.t1;
+        document.getElementById('ui-runs').innerText = m.r;
+        document.getElementById('ui-wkt').innerText = m.w;
+        document.getElementById('ui-ov').innerText = Math.floor(m.b/6) + "." + (m.b%6);
+        document.getElementById('ui-max-ov').innerText = m.maxOvers;
+        document.getElementById('max-ov-ui').innerText = m.maxOvers;
+        document.getElementById('ui-p1n').innerText = p1.n; document.getElementById('ui-p1s').innerText = p1.r + "(" + p1.b + ")";
+        document.getElementById('ui-p2n').innerText = p2.n; document.getElementById('ui-p2s').innerText = p2.r + "(" + p2.b + ")";
+        let b = bowlers[currentBowlerName] || {w:0, r:0, b:0};
+        document.getElementById('ui-bn').innerText = currentBowlerName.toUpperCase();
+        document.getElementById('ui-bs').innerText = `${b.w}-${b.r} (${Math.floor(b.b/6)}.${b.b%6})`;
+        const hist = document.getElementById('history-box');
+        hist.innerHTML = '';
+        overHistory.forEach(ball => {
+            let d = document.createElement('div');
+            d.className = 'ball-dot ' + (ball === 'W' ? 'dot-w' : (isNaN(ball) ? 'dot-ex' : ''));
+            d.innerText = ball; hist.appendChild(d);
+        });
+    }
+</script>
+</body>
+</html>
